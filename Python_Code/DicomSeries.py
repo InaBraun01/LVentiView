@@ -58,8 +58,6 @@ class DicomSeries(object):
             slice_locations, trigger_times, image_positions,
             is3D, multifile) = dataArrayFromDicom(full_path, self.z_height_remove, self.time_frame_remove)
 
-
-
             # import matplotlib.pyplot as plt
             # time = 0
 
@@ -76,36 +74,37 @@ class DicomSeries(object):
         
             # Store DICOM metadata
             self.orientation = np.array(list(dicom_details['ImageOrientation']))
-        
-        # Automatically determine cardiac view type
-        self.guessView()
 
+        # Automatically determine cardiac view type
+        self.guessView(data)
 
         #segmentation network for SAX is a 3D segmentation network, with max number of z heights input 16
         if self.view in ['SAX', 'unknown']:
             # use only the top 16 z slices 
-            if data.shape[1] > 16:
-                print(f"WARNING: Input data contains {data.shape[1]} z-slices, but the SAX segmentation network supports a maximum of 16 slices. "
-                f"Only the first 16 z-slices will be used.")
-                data = data[:, :16, :, :]
-                image_ids = image_ids[:,:16]
-                slice_locations = slice_locations[:16]
-                image_positions = image_positions[:16]
+            n_max = 16
+            n_z = data.shape[1]
+            if n_z > n_max:
+                start = (n_z - n_max) // 2
+                stop = start + n_max
+                print(f"WARNING: Input data contains {n_z} z-slices, but the SAX segmentation network "
+                    f"supports a maximum of {n_max} slices. Only the middle {n_max} z-slices "
+                    f"(indices {start} to {stop - 1}) will be used.")
+                data            = data[:, start:stop, :, :]
+                image_ids       = image_ids[:, start:stop]
+                slice_locations = slice_locations[start:stop]
+                image_positions = image_positions[start:stop]
 
 
-            # data = data[:, 3:13, :, :]
-            # image_ids = image_ids[:,3:13]
-            # slice_locations = slice_locations[3:13]
-            # image_positions = image_positions[3:13]
+        #     data = data[:, 5:11, :, :]
+        #     image_ids = image_ids[:,5:11]
+        #     slice_locations = slice_locations[5:11]
+        #     image_positions = image_positions[5:11]
 
-        #else: 
-            #data = data[:, 2:5, :, :]
-            #flip the data for LAX views to match the orientation of SAX views
-            #data = np.rot90(data, k=2, axes=(-2, -1))
-
-            # image_ids = image_ids[:,2:5]
-            # slice_locations = slice_locations[2:5]
-            # image_positions = image_positions[2:5]
+        # else: 
+        #     data = data[:, 2:5, :, :]
+        #     image_ids = image_ids[:,3:7]
+        #     slice_locations = slice_locations[3:7]
+        #     image_positions = image_positions[3:7]
 
 
         self.data = data
@@ -151,7 +150,7 @@ class DicomSeries(object):
             
         return details_str
     
-    def guessView(self):
+    def guessView(self, data):
         """
         Automatically determine the cardiac view type from series name and properties.
         
@@ -182,7 +181,7 @@ class DicomSeries(object):
         elif 'nii.gz' in folder_name or '.npy' in folder_name:
             self.view = 'SAX'
         # Use slice count heuristic (SAX typically has multiple slices)
-        elif self.data.shape[1] > 3:
+        elif data.shape[1] > 3:
             print(f"Processing data as SAX")
             self.view = 'SAX'
         else:

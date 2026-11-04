@@ -504,6 +504,9 @@ def estimate_MRI_orientation(dicom_exam):
             slice = series.prepped_seg[0,i,:,:]
             myo_mask = np.where(slice == 2, 1, 0)
 
+            if not myo_mask.any():
+                continue  
+
             center_y, center_x = center_of_mass(myo_mask)
             cy, cx = int(np.round(center_y)), int(np.round(center_x))
 

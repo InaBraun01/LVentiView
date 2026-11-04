@@ -145,29 +145,81 @@ def dataArrayFromDicomFolder(PathDicom, z_height_remove=None, time_frame_remove=
 
     lstFilesDCM = get_sorted_dicom_filenames(PathDicom)
 
-    # Try to read a reference DICOM file that contains pixel spacing
-    for i, f in enumerate(lstFilesDCM):
-        try:
-            RefDs = pydicom.read_file(lstFilesDCM[i], force=True)
-            RefDs.PixelSpacing != None
-            break
-        except:
-            pass
+    #EXTRACT ONLY SAX SERIES
+    series_description = 'cine_sa'
 
-    # Build records dataframe
+    # series_numbers = sorted({
+    # int(ds.SeriesNumber)
+    # for ds in (pydicom.dcmread(f, force=True, stop_before_pixels=True)
+    #            for f in lstFilesDCM)
+    # if str(ds.get('SeriesDescription', '')).strip().lower().startswith('cine_sa')
+    # and 'SeriesNumber' in ds
+    #     })
+
+    #series_number = series_numbers[0]   # the series number of cine_sa
+
+    series_numbers = set()
+
+    ls_series_descriptions = []
+
+    for f in lstFilesDCM:
+        ds = pydicom.dcmread(f, force=True, stop_before_pixels=True)
+
+        description = str(ds.get('SeriesDescription', '')).strip().lower()
+
+        if description.startswith('cine_sa'):
+            ls_series_descriptions.append(description)
+
+            if 'SeriesNumber' in ds:
+                series_numbers.add(int(ds.SeriesNumber))
+
+    series_numbers = sorted(series_numbers)
+
+    series_number = series_numbers[0]   # the series number of cine_sa
+    series_description = ls_series_descriptions[0] 
+
+    # ---------- Read headers only and keep the requested series ----------
     records = []
-    for filenameDCM in lstFilesDCM:
-        ds = pydicom.read_file(filenameDCM, force=True)
-        location = ds.get('SliceLocation', '?')
-        t_time   = ds.get('TriggerTime', '?')
-        inst_num = ds.get('InstanceNumber', '?')
-        series   = ds.get('SeriesNumber', '?')
-        records.append((inst_num, series, location, t_time, filenameDCM))
+    for f in lstFilesDCM:
+        ds = pydicom.dcmread(f, force=True, stop_before_pixels=True)
+        desc = str(ds.get('SeriesDescription', '?')).strip().lower()
+        if desc != series_description.lower():
+            continue
+        records.append((
+            ds.get('InstanceNumber', '?'),
+            ds.get('SeriesNumber', '?'),
+            ds.get('SeriesInstanceUID', '?'),
+            ds.get('SliceLocation', '?'),
+            ds.get('TriggerTime', '?'),
+            f,
+        ))
 
-    df = pd.DataFrame(records, columns=['InstanceNumber', 'SeriesNumber', 'location', 'ttime', 'file'])
+    if not records:
+        raise ValueError(f"No files with SeriesDescription '{series_description}' found in {PathDicom}")
+
+    df = pd.DataFrame(records, columns=['InstanceNumber', 'SeriesNumber', 'SeriesUID',
+                                        'location', 'ttime', 'file'])
+
+    # If several series share this description (e.g. repeated acquisitions), pick one
+    found = sorted(df['SeriesNumber'].unique())
+    if series_number is not None:
+        df = df[df['SeriesNumber'] == series_number].copy()
+    elif len(found) > 1:
+        print(f"WARNING: several series match '{series_description}': {found}. "
+              f"Using series {found[0]}. Pass series_number=... to choose another.")
+        df = df[df['SeriesNumber'] == found[0]].copy()
+
     df = df[df['location'] != '?'].copy()
     df = df[df['ttime'] != '?'].copy()
+    df['location'] = df['location'].astype(float)
+    df['ttime']    = df['ttime'].astype(float)
     df = df.sort_values(['location', 'ttime']).reset_index(drop=True)
+
+    print(f"Using series {df['SeriesNumber'].iloc[0]} ('{series_description}'): {len(df)} files")
+
+    # ---------- Reference file from the SAME series ----------
+    RefDs = pydicom.dcmread(df['file'].iloc[0], force=True)
+    _ = RefDs.PixelSpacing   # raises if missing
 
     # Assign phase index within each slice location
     df['phase'] = df.groupby('location').cumcount()
@@ -179,7 +231,7 @@ def dataArrayFromDicomFolder(PathDicom, z_height_remove=None, time_frame_remove=
     print(f"Phases per slice:\n{df.groupby('location')['phase'].max() + 1}")
     print(f"Matrix: {n_phases} phases x {len(slice_locations)} slices")
 
-    # Metadata dictionary
+    # ---------- Metadata dictionary ----------
     dicom_dir_details = {
         'SliceLocation':    RefDs.get('SliceLocation', '?'),
         'InstanceNumber':   RefDs.get('InstanceNumber', '?'),
@@ -191,24 +243,25 @@ def dataArrayFromDicomFolder(PathDicom, z_height_remove=None, time_frame_remove=
         'Z PixelSpacing':   RefDs.get('SliceThickness', '?'),
     }
 
-    # Extract pixel spacing (Z, Y, X)
+    # Pixel spacing (Z, Y, X)
     ConstPixelSpacing = (
         float(RefDs.SliceThickness),
         float(RefDs.PixelSpacing[0]),
-        float(RefDs.PixelSpacing[1])
+        float(RefDs.PixelSpacing[1]),
     )
 
-    # Create empty arrays
-    data            = np.zeros((n_phases, len(slice_locations), int(RefDs.Rows), int(RefDs.Columns)), dtype=RefDs.pixel_array.dtype)
+    # ---------- Allocate arrays ----------
+    data            = np.zeros((n_phases, len(slice_locations), int(RefDs.Rows), int(RefDs.Columns)),
+                               dtype=RefDs.pixel_array.dtype)
     placement       = np.zeros((n_phases, len(slice_locations)), dtype=int)
     image_ids       = np.zeros((n_phases, len(slice_locations)), dtype=int)
     image_positions = [None] * len(slice_locations)
 
     loc_index = {loc: i for i, loc in enumerate(slice_locations)}
 
-    # Fill data array using phase index
+    # ---------- Fill ----------
     for _, row in df.iterrows():
-        ds = pydicom.read_file(row['file'], force=True)
+        ds = pydicom.dcmread(row['file'], force=True)
         z = loc_index[row['location']]
         t = int(row['phase'])
         if ds.pixel_array.shape == (int(RefDs.Rows), int(RefDs.Columns)):
@@ -220,12 +273,12 @@ def dataArrayFromDicomFolder(PathDicom, z_height_remove=None, time_frame_remove=
     empty = (placement == 0).sum()
     print(f"Empty cells after loading: {empty} / {placement.size}")
 
-    # Optional: remove specified z heights and time frames
+    # ---------- Optional: remove z heights and time frames ----------
     if z_height_remove:
         data            = np.delete(data, z_height_remove, axis=1)
         image_ids       = np.delete(image_ids, z_height_remove, axis=1)
-        image_positions = [item for i, item in enumerate(image_positions) if i not in z_height_remove]
-        slice_locations = [item for i, item in enumerate(slice_locations) if i not in z_height_remove]
+        image_positions = [p for i, p in enumerate(image_positions) if i not in z_height_remove]
+        slice_locations = [s for i, s in enumerate(slice_locations) if i not in z_height_remove]
 
     if time_frame_remove:
         data      = np.delete(data, time_frame_remove, axis=0)
@@ -233,20 +286,6 @@ def dataArrayFromDicomFolder(PathDicom, z_height_remove=None, time_frame_remove=
 
     is3D      = False
     multifile = True
-
-    # data = data[:, 2:, :, :]
-    # image_ids = image_ids[:,2:]
-    # slice_locations = slice_locations[2:]
-    # image_positions = image_positions[2:]
-    
-    # #segmentation network for SAX is a 3D segmentation network, with max number of z heights input 16
-    # # use only the top 16 z slices 
-    # if data.shape[1] > 16:
-    #     data = data[:, :16, :, :]
-    #     image_ids = image_ids[:,:16]
-    #     slice_locations = slice_locations[:16]
-    #     image_positions = image_positions[:16]
-
 
     return data, ConstPixelSpacing, image_ids, dicom_dir_details, slice_locations, trigger_times, image_positions, is3D, multifile
 

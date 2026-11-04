@@ -67,13 +67,13 @@ def segment(dicom_exam,crop_size=None, margin_factor = 2):
         series.seg = zoom(segmentation_mask, zoom_factors, order=0)
         
         # Calculate optimal crop size based on myocardium segmentation
-
         if crop_size:
             crop_size = crop_size
         else:
             crop_size = _calculate_optimal_crop_size(series.seg, center_x, center_y)
 
         crop_sizes.append(crop_size)
+
 
         # Ensure crop region stays within image bounds
         max_offset = min(

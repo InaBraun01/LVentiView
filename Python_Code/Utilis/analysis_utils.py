@@ -591,42 +591,58 @@ def seg_masks_compute_thickness_map(
 
             df.to_csv(os.path.join(output_folder, "thickness_stats.csv"), index=False)
 
+
 def _calculate_centroid_from_reference_slice(
-    dicom_exam, 
-    seg_stack: np.ndarray, 
+    dicom_exam,
+    seg_stack: np.ndarray,
     label_of_interest: int
 ) -> Tuple[float, float]:
     """
-    Calculate centroid coordinates from reference slice based on MRI orientation.
-    
-    Args:
-        dicom_exam: DICOM examination object with orientation information
-        seg_stack (np.ndarray): 3D segmentation array (Z, H, W)
-        label_of_interest (int): Segmentation label to analyze
-        
-    Returns:
-        Tuple[float, float]: Centroid coordinates (cx, cy) in physical units
+    Calculate centroid coordinates from the closest valid reference slice
+    based on MRI orientation.
+
+    If the reference slice contains no pixels of the label of interest,
+    search subsequent slices towards the opposite end of the stack.
     """
 
     if dicom_exam.MRI_orientation == "base_top":
-        reference_slice = seg_stack[0]  # Basal slice
+        slice_indices = range(seg_stack.shape[0])
+
     elif dicom_exam.MRI_orientation == "apex_top":
-        reference_slice = seg_stack[-1]  # Apical slice
+        slice_indices = range(seg_stack.shape[0] - 1, -1, -1)
+
     else:
-        raise ValueError(f"Unknown MRI orientation: {dicom_exam.MRI_orientation}")
-    
+        raise ValueError(
+            f"Unknown MRI orientation: {dicom_exam.MRI_orientation}"
+        )
+
+    # Find closest slice containing the label
+    reference_slice = None
+
+    for idx in slice_indices:
+        candidate_slice = seg_stack[idx]
+
+        if np.any(candidate_slice == label_of_interest):
+            reference_slice = candidate_slice
+            break
+
+    if reference_slice is None:
+        raise ValueError(
+            f"No pixels found with label {label_of_interest} "
+            f"in the entire segmentation stack"
+        )
+
     # Extract points of interest
     ys, xs = np.where(reference_slice == label_of_interest)
-    
-    if len(xs) == 0:
-        raise ValueError(f"No pixels found with label {label_of_interest} in reference slice")
-    
+
     # Apply pixel spacing and calculate centroid
     xs_scaled = xs * dicom_exam.series[0].pixel_spacing[1]
     ys_scaled = ys * dicom_exam.series[0].pixel_spacing[2]
-    
+
     cx, cy = xs_scaled.mean(), ys_scaled.mean()
+
     return cx, cy
+
 
 
 def meshes_compute_thickness_map(dicom_exam) -> None:
@@ -710,3 +726,237 @@ def meshes_compute_thickness_map(dicom_exam) -> None:
     df = df.reset_index()
 
     df.to_csv(os.path.join(output_folder, "thickness_stats.csv"), index=False)
+
+
+
+    #----------------------CREATE--16--segement--AHA--plot---------------------------
+
+RING_N_SEG    = (6, 6, 4)    # basal, mid, apical
+RING_FIRST_ID = (1, 7, 13)
+
+
+def _aggregate_aha16(thickness_map, ring_slices, bin_centers, clockwise=False):
+    """Average the (Z, n_theta) thickness map into 16 segment means.
+    Segment 1 of each ring is centred at the TOP of the image."""
+    #clockwise = False gives the standard numbering for a bullseye plot
+
+    #before 0 deg pointed to the right, this moves 0 deg to the top and wraps the angle to only run from 0 to 360 deg
+    phi = (bin_centers - 1.5 * np.pi) % (2 * np.pi)      # clockwise angle from top
+
+    if not clockwise:
+        phi = (-phi) % (2 * np.pi)                       # counterclockwise angle from top
+
+    vals = np.full(16, np.nan)
+    for z_idx, n_seg, first_id in zip(ring_slices, RING_N_SEG, RING_FIRST_ID):
+        #cut into wedges centered at the top (need width/2 shift to be centered at the top)
+        width = 2 * np.pi / n_seg 
+        seg_of_bin = (((phi + width / 2) % (2 * np.pi)) // width).astype(int) % n_seg #final % n_seg is only a savety operation
+
+        sub = thickness_map[z_idx]                       # (n_slices_in_ring, n_theta)
+        for k in range(n_seg):
+            block = sub[:, seg_of_bin == k]
+            if np.isfinite(block).any():
+                vals[first_id - 1 + k] = np.nanmean(block)
+    return vals
+
+
+def plot_aha16(values, time, out_path, vmin, vmax,
+               clockwise=True, cmap_name='YlOrRd'):
+
+    cmap = matplotlib.colormaps[cmap_name]
+    norm = matplotlib.colors.Normalize(vmin=vmin, vmax=vmax)
+
+    fig, ax = plt.subplots(
+        figsize=(7, 6.5),
+        subplot_kw=dict(projection='polar'),
+        facecolor='white'
+    )
+
+    ax.set_theta_zero_location('N')
+    ax.set_theta_direction(-1 if clockwise else 1)
+
+    # Ring definitions: basal, mid, apical
+    radii = [(0.67, 1.0), (0.34, 0.67), (0.0, 0.34)]
+
+    for (r_in, r_out), n_seg, first_id in zip(
+        radii, RING_N_SEG, RING_FIRST_ID
+    ):
+        width = 2 * np.pi / n_seg
+
+        for k in range(n_seg):
+            v = values[first_id - 1 + k]
+            center = k * width
+            color = 'lightgrey' if np.isnan(v) else cmap(norm(v))
+
+            # Segment
+            ax.bar(
+                center,
+                r_out - r_in,
+                width=width,
+                bottom=r_in,
+                color=color,
+                edgecolor='white',
+                linewidth=1.5,
+                align='edge'
+            )
+
+            # Segment number and value
+            r_mid = (r_in + r_out) / 2
+
+            if np.isnan(v):
+                value_text = "n/a"
+            else:
+                value_text = f"{v:.1f} mm"
+
+            ax.text(
+                center + width / 2,
+                r_mid + 0.035,
+                value_text,
+                ha='center',
+                va='center',
+                fontsize=10,
+                fontweight='bold',
+                color='black'
+            )
+
+            # ax.text(
+            #     center + width / 2,
+            #     r_mid - 0.045,
+            #     value_text,
+            #     ha='center',
+            #     va='center',
+            #     fontsize=8.5,
+            #     color='black'
+            # )
+
+    # Clean polar layout
+    ax.set_ylim(0, 1)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.grid(False)
+    ax.spines['polar'].set_visible(False)
+
+    # Colorbar
+    sm = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
+    sm.set_array([])
+
+    cbar = fig.colorbar(
+        sm,
+        ax=ax,
+        shrink=0.76,
+        pad=0.08,
+        fraction=0.045
+    )
+
+    cbar.set_label(
+        'Mean wall thickness (mm)',
+        fontsize=10,
+        labelpad=10
+    )
+    cbar.ax.tick_params(labelsize=9, length=3)
+    cbar.outline.set_visible(False)
+
+    # Title
+    ax.set_title(
+        f'LV wall thickness | Frame {time}',
+        fontsize=13,
+        fontweight='semibold',
+        pad=22
+    )
+
+    fig.savefig(
+        out_path,
+        dpi=300,
+        bbox_inches='tight',
+        facecolor='white'
+    )
+
+    plt.close(fig)
+
+
+
+def seg_masks_compute_aha16_thickness(
+    dicom_exam,
+    n_theta_bins: int = 36,
+    label_of_interest: int = 2,   # myocardium
+    clockwise: bool = True,       # numbering direction on screen
+    times: Optional[List[int]] = None
+) -> None:
+
+    if times is None:
+        times = list(range(dicom_exam.time_frames))
+
+    for series in dicom_exam.series:
+        if series.view != 'SAX':
+            continue
+
+        output_folder = dicom_exam.folder['seg_thickness']
+        os.makedirs(output_folder, exist_ok=True)
+
+        seg_all = series.prepped_seg                    # (T, Z, H, W)
+        ps = series.pixel_spacing
+        theta_bins = np.linspace(0, 2 * np.pi, n_theta_bins + 1)
+        bin_centers = theta_bins[:-1] + np.pi / n_theta_bins
+
+        # Slices containing myocardium (fixed over time so rings don't shift between frames)
+        valid_z = np.where((seg_all == label_of_interest).any(axis=(0, 2, 3))) [0]
+        if len(valid_z) < 3:
+            raise ValueError(f"Only {len(valid_z)} slices contain label {label_of_interest}; need at least 3.")
+
+        base_first = False
+        if dicom_exam.MRI_orientation=="base_top":
+            base_first = True
+
+        ordered = valid_z if base_first else valid_z[::-1]
+        ring_slices = np.array_split(ordered, 3)        # basal, mid, apical thirds
+        print(f"Slices per ring (basal/mid/apical): {[list(r) for r in ring_slices]}")
+
+
+        all_vals = []
+        for time in times:
+            seg_stack = seg_all[time]
+
+            Z, H, W = seg_stack.shape
+            thickness_map = np.full((Z, n_theta_bins), np.nan)
+
+            cx, cy = _calculate_centroid_from_reference_slice(
+                dicom_exam, seg_stack, label_of_interest
+            )
+
+            # ---- same thickness calculation as your original ----
+            for z in range(Z):
+                ys, xs = np.where(seg_stack[z] == label_of_interest)
+                if len(xs) == 0:
+                    continue
+                x_shifted = xs * ps[1] - cx
+                y_shifted = ys * ps[2] - cy
+                r = np.sqrt(x_shifted**2 + y_shifted**2)
+                theta = (np.arctan2(y_shifted, x_shifted) + 2 * np.pi) % (2 * np.pi)
+                theta_idx = np.digitize(theta, theta_bins) - 1
+                for ti in range(n_theta_bins):
+                    m = (theta_idx == ti)
+                    if np.any(m):
+                        thickness_map[z, ti] = r[m].max() - r[m].min()
+
+
+            vals = _aggregate_aha16(thickness_map, ring_slices, bin_centers, clockwise)
+            all_vals.append(vals)
+
+            #np.save(os.path.join(output_folder, f"thickness_map_{time}"), thickness_map)
+            print(f"Time {time:>3d} | mean of 16 segments: {np.nanmean(vals):.3f} mm")
+
+        all_vals = np.array(all_vals)
+
+        # ---- CSV ----
+        df = pd.DataFrame(all_vals, columns=[f"seg{i}" for i in range(1, 17)])
+        df.insert(0, 'time', np.arange(len(df)))
+        df['mean_all_segments'] = np.nanmean(all_vals, axis=1)
+        df.to_csv(os.path.join(output_folder, "aha16_thickness.csv"), index=False)
+
+        # ---- PNGs (same colour scale for all time points) ----
+        vmin, vmax = np.nanmin(all_vals), np.nanmax(all_vals)
+        for time_idx, vals in enumerate(all_vals):
+            time = times[time_idx]
+            plot_aha16(vals, time,
+                       os.path.join(output_folder, f"aha16_thickness_time_{time:03d}.png"),
+                       vmin, vmax, clockwise)
