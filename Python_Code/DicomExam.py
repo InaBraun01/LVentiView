@@ -18,6 +18,7 @@ from skimage import measure
 from scipy.ndimage.morphology import binary_dilation
 import matplotlib.pyplot as plt
 from skimage.morphology import skeletonize
+import pydicom
 
 # Local imports
 from Python_Code.DicomSeries import DicomSeries
@@ -29,6 +30,16 @@ from Python_Code.Utilis.visualizeDICOM import  to3Ch
 from Python_Code.Utilis.clean_MRI_utils import (
     clean_slices_base, clean_slices_apex, clean_time_frames,postprocess_cleaned_data
 )
+from Python_Code.Utilis.load_Dicom import get_sorted_dicom_filenames
+
+
+def get_z_position(folder):
+
+    files = get_sorted_dicom_filenames(folder)
+
+    ds = pydicom.dcmread(files[0], force=True, stop_before_pixels=True)
+
+    return float(ds.ImagePositionPatient[2])
 
 
 class DicomExam:
@@ -126,23 +137,32 @@ class DicomExam:
                 self.dict_z_slices_removed[series_dir] = None
 
 
+        #ordered_series = ['0000B9CF', '0000EFD1', '0000F148', '0000508B', '00002171']
+
+        # When Only Taking the SAX Series and the two good looking LAX series
+        ordered_series = ['0000B9CF', '0000EFD1', '0000F148']
+
+
         # Load each series (excluding RV series)
         for series_dir in ordered_series:
             full_path = os.path.join(self.base_dir, series_dir)
             
             # Skip RV-specific series
             if 'rv' not in series_dir.lower():
-                ds = DicomSeries(full_path, self.dict_z_slices_removed[series_dir],self.dict_time_frames_removed[series_dir])
-                
+
+                if series_dir == "0000B9CF":
+                    ds = DicomSeries(full_path, self.dict_z_slices_removed[series_dir],self.dict_time_frames_removed[series_dir], multi_folder = True)
+
+                else:
+                    ds = DicomSeries(full_path, self.dict_z_slices_removed[series_dir],self.dict_time_frames_removed[series_dir], multi_folder = False)
+                    
                 # Only add series with actual data
                 if np.prod(ds.data.shape) > 1:
                     self.series.append(ds)
                     self.series_names.append(series_dir)
-        
 
-        # self.series = [self.series[0]]
+
         self.num_series = len(self.series)
-
 
 
     def __str__(self):
@@ -175,6 +195,7 @@ class DicomExam:
         fname = os.path.join(self.folder['base'], 'DicomExam.pickle')
         with open(fname, "wb") as file_to_save:
             pickle.dump(self, file_to_save)
+
 
 
     def clean_data(self, percentage_base = 0.3,percentage_apex = 0.2 ,slice_threshold = 2, remove_time_steps = None, remove_z_slices = None):

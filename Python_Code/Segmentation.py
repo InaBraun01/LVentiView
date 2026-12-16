@@ -52,7 +52,7 @@ def segment(dicom_exam,crop_size=None, margin_factor = 2):
     for series_idx, series in enumerate(dicom_exam.series):
         
         # Determine if this is a short-axis view
-        is_sax = series.view in ['SAX', 'unknown']
+        is_sax = series.view in ['SAX']
 
         
         # Run segmentation at optimal resolution
@@ -65,7 +65,9 @@ def segment(dicom_exam,crop_size=None, margin_factor = 2):
         zoom_factors = (1, 1, 1 / series.pixel_spacing[1], 1 / series.pixel_spacing[2])
 
         series.seg = zoom(segmentation_mask, zoom_factors, order=0)
-        
+
+        crop_size = 164
+
         # Calculate optimal crop size based on myocardium segmentation
         if crop_size:
             crop_size = crop_size

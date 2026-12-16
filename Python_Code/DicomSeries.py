@@ -28,7 +28,7 @@ class DicomSeries(object):
         orientation (np.ndarray): DICOM image orientation vectors
     """
     
-    def __init__(self, full_path, z_height_remove=None, time_frame_remove = None ,id_string=None):
+    def __init__(self, full_path, z_height_remove=None, time_frame_remove = None ,id_string=None, multi_folder = False):
         """
         Initialize DICOM series from folder path.
         
@@ -56,7 +56,7 @@ class DicomSeries(object):
             # Load DICOM data and metadata
             (data, pixel_spacing, image_ids, dicom_details,
             slice_locations, trigger_times, image_positions,
-            is3D, multifile) = dataArrayFromDicom(full_path, self.z_height_remove, self.time_frame_remove)
+            is3D, multifile) = dataArrayFromDicom(full_path, self.z_height_remove, self.time_frame_remove, multi_folder = multi_folder)
 
             # import matplotlib.pyplot as plt
             # time = 0
@@ -79,7 +79,7 @@ class DicomSeries(object):
         self.guessView(data)
 
         #segmentation network for SAX is a 3D segmentation network, with max number of z heights input 16
-        if self.view in ['SAX', 'unknown']:
+        if self.view in ['SAX']:
             # use only the top 16 z slices 
             n_max = 16
             n_z = data.shape[1]
@@ -95,10 +95,10 @@ class DicomSeries(object):
                 image_positions = image_positions[start:stop]
 
 
-        #     data = data[:, 5:11, :, :]
-        #     image_ids = image_ids[:,5:11]
-        #     slice_locations = slice_locations[5:11]
-        #     image_positions = image_positions[5:11]
+            # data = data[:, 1:11, :, :]
+            # image_ids = image_ids[:,1:11]
+            # slice_locations = slice_locations[1:11]
+            # image_positions = image_positions[1:11]
 
         # else: 
         #     data = data[:, 2:5, :, :]

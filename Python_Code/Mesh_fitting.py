@@ -93,6 +93,14 @@ def fit_mesh(dicom_exam,
 
     # Prepare voxelized mean mesh for input
     mean_arr_batch, mesh_origin = ut.prepare_voxelized_mean_array(mesh_1, sz, use_bp_channel, device)
+
+    print("MESH ORIGIN")
+
+    print(mesh_origin)
+
+    # mesh_origin = np.array([0, 0, 0])
+    print(mesh_origin)
+
     mean_arr_batch =  [mean_arr_batch for i in range(len(time_frames_to_fit))]
 
     

@@ -49,10 +49,66 @@ def meshFittingLoss(pred, modes, global_shifts, slice_shifts, rots, target,
     slice_shift_losses = []
 
     for index,time_step in enumerate(dicom_exam.time_frames_to_fit):
-        #calculate dice loss for myocardium
+
+        # #Remove batch and channel dimensions
+        # arr1 = pred[index][:,:1][0, 0].cpu().detach().numpy()  # (265, 265, 16)
+        # arr2 = target[:,:1,:,:,:,time_step][0, 0].cpu().detach().numpy()  # (265, 265, 16)
+
+        # fig, axes = plt.subplots(2, 16, figsize=(24, 5))
+
+        # for i in range(16):
+        #     # First array
+        #     im1 = axes[0, i].imshow(arr1[:, :, i], cmap="gray")
+        #     axes[0, i].set_title(f"Slice {i+1}")
+        #     axes[0, i].axis("off")
+
+        #     # Second array
+        #     im2 = axes[1, i].imshow(arr2[:, :, i], cmap="gray")
+        #     axes[1, i].axis("off")
+
+        # # Add colorbars
+        # fig.colorbar(im1, ax=axes[0, :].tolist(), shrink=0.7)
+        # fig.colorbar(im2, ax=axes[1, :].tolist(), shrink=0.7)
+
+        # plt.tight_layout()
+        # plt.savefig("test_myo.png")
+
+
+        # #Remove batch and channel dimensions
+        # arr1 = pred[index][:,1:][0, 0].cpu().detach().numpy()  # (265, 265, 16)
+        # arr2 = target[:,1:,:,:,:,time_step][0, 0].cpu().detach().numpy()  # (265, 265, 16)
+
+        # fig, axes = plt.subplots(2, 16, figsize=(24, 5))
+
+        # for i in range(16):
+        #     # First array
+        #     im1 = axes[0, i].imshow(arr1[:, :, i], cmap="gray")
+        #     axes[0, i].set_title(f"Slice {i+1}")
+        #     axes[0, i].axis("off")
+
+        #     # Second array
+        #     im2 = axes[1, i].imshow(arr2[:, :, i], cmap="gray")
+        #     axes[1, i].axis("off")
+
+        # # Add colorbars
+        # fig.colorbar(im1, ax=axes[0, :].tolist(), shrink=0.7)
+        # fig.colorbar(im2, ax=axes[1, :].tolist(), shrink=0.7)
+
+        # plt.tight_layout()
+        # plt.savefig("test_bp.png")
+
+        # sys.exit()
+
+
+        # #calculate dice loss for myocardium
         d0 = one_minus_dice_loss(pred[index][:,:1], target[:,:1,:,:,:,time_step], slice_weights) * myo_weight 
         #calculate dice loss for blood pool
         d1 = one_minus_dice_loss(pred[index][:,1:], target[:,1:,:,:,:,time_step], slice_weights) * bp_weight 
+
+
+
+        # print(torch.sum(pred[index][:,1:]))
+        # print(torch.sum(target[:,:1,:,:,:,time_step]))
         
         # Combine segmentation losses
         d_loss = d0 + d1
@@ -98,14 +154,18 @@ def one_minus_dice_loss(pred, target, slice_weights=1):
     # Calculate intersection (numerator of Dice coefficient)
     # Sum over batch, channel, height, width dimensions
     numerator = 2 * torch.sum(pred * target, axis=(0,1,2,3))
-    
+
     # Calculate union (denominator of Dice coefficient) 
     # Sum of predicted and target masks
     denominator = torch.sum(pred + target, axis=(0,1,2,3))
-    
+
+    # if np.unique(numerator.cpu().detach().numpy()) == [0.]:
+    #     dloss = torch.tensor(0.0)
+    # else:
     # Compute Dice coefficient with numerical stability
     # Add small epsilon to avoid division by zero
     dloss = (numerator + 0.00001) / (denominator + 0.00001)
+
     
     # Convert to loss (1 - Dice coefficient) and apply slice weighting
     dloss = (1 - dloss) * slice_weights

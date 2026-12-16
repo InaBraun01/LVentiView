@@ -131,6 +131,9 @@ def _process_sax_series(series, masks, measurements) -> None:
             masks, time_frame, series.slices, pixel_volume
         )
 
+        print("------SAX----VOLUMES-------")
+        print(myo_vol,bp_vol)
+
         measurements['myo_volumes'][-1].append(myo_vol)
         measurements['bp_volumes'][-1].append(bp_vol)
 
@@ -152,14 +155,26 @@ def _calculate_volumes_sax(masks, time_frame: int, num_slices: int,
         myo = (masks[time_frame, slice_idx] == 2).astype(int) * pixel_volume
         bp = (masks[time_frame, slice_idx] == 3).astype(int) * pixel_volume
 
+        if time_frame == 0: 
+            print("Slice Blood pool")
+            print(np.sum(bp))
+
         myo_vol += np.sum(myo)
         bp_vol += np.sum(bp)
+
+    if time_frame == 0: 
+        print("Blood pool")
+        print(bp_vol)
+
+        sys.exit()
+
 
     return myo_vol, bp_vol
 
 
 def _calculate_pixel_volume(series) -> float:
     """Calculate volume of a single pixel in ml."""
+
     return (series.pixel_spacing[0] * 
             1.0 * 
             1.0 * 1e-3)
